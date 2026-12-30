@@ -36,12 +36,56 @@ export function getGridBounds(
 ): GridBounds {
   const safeCellW = Math.max(1, metrics.cellW || CELL_W);
   const safeCellH = Math.max(1, metrics.cellH || CELL_H);
-  const usableW = Math.max(320, viewportWidth - Math.max(0, metrics.originX));
-  const usableH = Math.max(260, viewportHeight - Math.max(0, metrics.originY));
+  const usableW = viewportWidth - Math.max(0, metrics.originX);
+  const usableH = viewportHeight - Math.max(0, metrics.originY);
   return {
-    cols: Math.max(3, Math.floor(usableW / safeCellW)),
-    rows: Math.max(3, Math.floor(usableH / safeCellH)),
+    cols: Math.max(1, Math.floor(usableW / safeCellW)),
+    rows: Math.max(1, Math.floor(usableH / safeCellH)),
   };
+}
+
+// Only cache coordinates. Restoring an old screen must never resurrect deleted
+// folders, revert a rename or overwrite changes to the contents of a capsule.
+export function switchGridLayout<T extends Pick<import('../types').PersistedConfig,
+  'folders' | 'activeGrid' | 'gridLayouts'>>(config: T, bounds: GridBounds): T {
+  const key = `${bounds.cols}x${bounds.rows}`;
+  if (key === config.activeGrid) return config;
+  const layouts = config.gridLayouts ?? [];
+  const saved = layouts.find(layout => layout.grid === key);
+  const positions = new Map(saved?.positions.map(([id, col, row]) => [id, { col, row }]));
+  const history = layouts.filter(layout => layout.grid !== key && layout.grid !== config.activeGrid);
+  if (config.activeGrid) {
+    history.unshift({
+      grid: config.activeGrid,
+      positions: config.folders.map(f => [f.id, f.col, f.row]),
+    });
+  }
+  const [oldCols, oldRows] = (config.activeGrid ?? '').split('x').map(Number);
+  // On a new device size, preserve distance to the nearer edge (including right/bottom
+  // clusters) while keeping left/top and right/bottom halves from crossing over each other.
+  const anchor = (cell: number, from: number, to: number) => {
+    if (!(from > 1)) return cell;
+    if (to <= 1) return 0;
+    if (cell >= from / 2) {
+      return Math.max(Math.floor(to / 2), to - (from - cell));
+    }
+    return Math.min(Math.max(0, Math.ceil(to / 2) - 1), Math.max(0, cell));
+  };
+  const folders = config.folders.map(f => ({
+    ...f,
+    ...(positions.get(f.id) ?? {
+      col: anchor(f.col, oldCols, bounds.cols),
+      row: anchor(f.row, oldRows, bounds.rows),
+    }),
+  }));
+  // Give existing positions priority over new or displaced folders.
+  const priority = (f: FolderCapsule) => positions.has(f.id) ? 0 :
+    f.col < bounds.cols && f.row < bounds.rows ? 1 : 2;
+  const ordered = [...folders].sort((a, b) => priority(a) - priority(b));
+  const fixed = enforceExclusiveGridOccupancy(ordered, [], bounds).folders;
+  const byId = new Map(fixed.map(f => [f.id, f]));
+  return { ...config, activeGrid: key, gridLayouts: history.slice(0, 12),
+    folders: folders.map(f => byId.get(f.id) ?? f) };
 }
 
 export function cellToPixel(

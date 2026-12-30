@@ -9,6 +9,7 @@ import {
   findNearestFreeVisibleCell,
   findOccupantAt,
   getGridBounds,
+  switchGridLayout,
   getPodViewportRect,
   isNativeCellOccupied,
   normalizeFolderSlots,
@@ -18,6 +19,7 @@ import {
 } from './engine/gridEngine';
 import {
   computeInPlaceExpansionTarget,
+  panelScaleForHeight,
   getSafeViewportBounds,
 } from './engine/quadrantAnchor';
 import {
@@ -599,7 +601,8 @@ export const App: React.FC = () => {
       gridMetricsRef.current = metrics;
 
       const bounds = getGridBounds(vw, vh, metrics);
-      let folders = payload.config.folders;
+      const adapted = switchGridLayout(payload.config, bounds);
+      let folders = adapted.folders;
       let desktopApps = payload.config.desktopApps;
 
       if (isTauri) {
@@ -616,7 +619,7 @@ export const App: React.FC = () => {
 
         if (folders.length === 0) {
           const occupied = new Set(metrics.occupiedCells.map(([c, r]) => `${c},${r}`));
-          let chosen = { col: Math.max(2, bounds.cols - 2), row: 0 };
+          let chosen = { col: Math.max(0, bounds.cols - 2), row: 0 };
           if (occupied.has(`${chosen.col},${chosen.row}`)) {
             outer: for (let c = bounds.cols - 1; c >= 0; c--) {
               for (let r = 0; r < bounds.rows; r++) {
@@ -685,7 +688,7 @@ export const App: React.FC = () => {
           ? 40
           : payload.config.damping;
       const hydrated: PersistedConfig = {
-        ...payload.config,
+        ...adapted,
         damping: migratedDamping,
         folders,
         desktopApps,
@@ -699,6 +702,7 @@ export const App: React.FC = () => {
         void notifyFrontendReady().catch(() => {});
       }
       const layoutChangedOnBoot =
+        adapted !== payload.config ||
         migratedDamping !== payload.config.damping ||
         folders.length !== payload.config.folders.length ||
         desktopApps.length !== payload.config.desktopApps.length ||
@@ -733,23 +737,21 @@ export const App: React.FC = () => {
     (vw: number, vh: number, gm: DesktopGridMetrics) => {
       if (!hydratedRef.current) return;
       const bounds = getGridBounds(vw, vh, gm);
-      const outOfBounds = configRef.current.folders.some(
-        (f) => f.col >= bounds.cols || f.row >= bounds.rows
-      );
-      if (outOfBounds) {
-        commitConfig((prev) => {
-          const fixed = enforceExclusiveGridOccupancy(
-            prev.folders,
-            isTauri && !prev.hideNativeIcons ? [] : prev.desktopApps,
-            bounds
-          );
-          return {
-            ...prev,
-            folders: fixed.folders,
-            desktopApps: isTauri && !prev.hideNativeIcons ? [] : fixed.desktopApps,
-          };
-        });
-      }
+      commitConfig((prev) => {
+        const adapted = switchGridLayout(prev, bounds);
+        const hybrid = isTauri && !prev.hideNativeIcons;
+        const occupied = hybrid && gm.autoArrange ? gm.occupiedCells : [];
+        const fixed = enforceExclusiveGridOccupancy(
+          adapted.folders, hybrid ? [] : prev.desktopApps, bounds, occupied
+        );
+        const moved = fixed.folders.some((f, i) =>
+          f.col !== prev.folders[i].col || f.row !== prev.folders[i].row
+        ) || fixed.desktopApps.some((app, i) =>
+          app.col !== prev.desktopApps[i].col || app.row !== prev.desktopApps[i].row
+        );
+        if (!moved && adapted === prev) return prev;
+        return { ...adapted, ...fixed };
+      });
     },
     [commitConfig, isTauri]
   );
@@ -763,9 +765,8 @@ export const App: React.FC = () => {
       if (vw < 320 || vh < 240) return;
       setViewport({ width: vw, height: vh });
       viewportRef.current = { width: vw, height: vh };
-      repositionOpenPanel(vw, vh);
-      clampCapsulesToBounds(vw, vh, gridMetricsRef.current);
       if (isTauri) {
+        repositionOpenPanel(vw, vh);
         const reqSeq = ++resizeSeqRef.current;
         void fetchDesktopGridMetrics()
           .then((m) => {
@@ -773,10 +774,18 @@ export const App: React.FC = () => {
             const vpNow = viewportRef.current;
             setGridMetrics(m);
             gridMetricsRef.current = m;
-            repositionOpenPanel(vpNow.width, vpNow.height);
             clampCapsulesToBounds(vpNow.width, vpNow.height, m);
+            repositionOpenPanel(vpNow.width, vpNow.height);
           })
-          .catch(() => {});
+          .catch(() => {
+            if (resizeSeqRef.current !== reqSeq) return;
+            const vpNow = viewportRef.current;
+            clampCapsulesToBounds(vpNow.width, vpNow.height, gridMetricsRef.current);
+            repositionOpenPanel(vpNow.width, vpNow.height);
+          });
+      } else {
+        clampCapsulesToBounds(vw, vh, gridMetricsRef.current);
+        repositionOpenPanel(vw, vh);
       }
     };
     window.addEventListener('resize', onResize);
@@ -929,8 +938,28 @@ export const App: React.FC = () => {
       setWorkArea(nextWorkArea);
       setViewport({ width: nextW, height: nextH });
       viewportRef.current = { width: nextW, height: nextH };
-      repositionOpenPanel(nextW, nextH);
-      clampCapsulesToBounds(nextW, nextH, gridMetricsRef.current);
+      if (isTauri) {
+        repositionOpenPanel(nextW, nextH);
+        const reqSeq = ++resizeSeqRef.current;
+        void fetchDesktopGridMetrics()
+          .then((m) => {
+            if (disposed || resizeSeqRef.current !== reqSeq) return;
+            const vpNow = viewportRef.current;
+            setGridMetrics(m);
+            gridMetricsRef.current = m;
+            clampCapsulesToBounds(vpNow.width, vpNow.height, m);
+            repositionOpenPanel(vpNow.width, vpNow.height);
+          })
+          .catch(() => {
+            if (disposed || resizeSeqRef.current !== reqSeq) return;
+            const vpNow = viewportRef.current;
+            clampCapsulesToBounds(vpNow.width, vpNow.height, gridMetricsRef.current);
+            repositionOpenPanel(vpNow.width, vpNow.height);
+          });
+      } else {
+        clampCapsulesToBounds(nextW, nextH, gridMetricsRef.current);
+        repositionOpenPanel(nextW, nextH);
+      }
     });
     register<void>('desktop-input-reset', resetTransientInput);
     register<boolean>('suspend-state-changed', (suspended) => {
@@ -1047,23 +1076,8 @@ export const App: React.FC = () => {
       setGridMetrics(freshGm);
       gridMetricsRef.current = freshGm;
       const vp = viewportRef.current;
-      if (isTauri && !configRef.current.hideNativeIcons && freshGm.autoArrange) {
-        const bounds = getGridBounds(vp.width, vp.height, freshGm);
-        commitConfig((prev) => {
-          const cleanFolders = enforceExclusiveGridOccupancy(
-            prev.folders,
-            [],
-            bounds,
-            freshGm.occupiedCells
-          ).folders;
-          const moved = cleanFolders.some(
-            (f, i) => f.col !== prev.folders[i]?.col || f.row !== prev.folders[i]?.row
-          );
-          return moved ? { ...prev, folders: cleanFolders } : prev;
-        });
-      } else {
-        clampCapsulesToBounds(vp.width, vp.height, freshGm);
-      }
+      resizeSeqRef.current += 1;
+      clampCapsulesToBounds(vp.width, vp.height, freshGm);
       repositionOpenPanel(vp.width, vp.height);
     });
     register<PrunedItemsPayload>('capsule-items-pruned', (payload) => {
@@ -2685,6 +2699,7 @@ export const App: React.FC = () => {
       <div ref={closingLayerRef} className="closing-morphs-layer" />
 
       <ExpandedCapsulePanel
+        panelScale={panelScaleForHeight(viewport.height)}
         openFolderId={openFolderId}
         activeFolder={activeFolder}
         nativeDropTargetId={nativeDropTargetId}
@@ -2893,7 +2908,7 @@ export const App: React.FC = () => {
                       findNearestFreeVisibleCell(
                         [],
                         [],
-                        Math.max(2, bounds.cols - 2),
+                        Math.max(0, bounds.cols - 2),
                         0,
                         bounds,
                         undefined,

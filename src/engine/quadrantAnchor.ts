@@ -7,6 +7,10 @@ export interface SafeViewportBounds {
   safeBottom: number;
 }
 
+export function panelScaleForHeight(height: number): number {
+  return Math.min(1.12, Math.max(0.9, 1 + (height - 928) / 3000));
+}
+
 export function getSafeViewportBounds(
   viewportWidth: number,
   viewportHeight: number,
@@ -37,8 +41,11 @@ export function computeInPlaceExpansionTarget(
 
   const availW = Math.max(120, safeRight - safeLeft);
   const availH = Math.max(120, safeBottom - safeTop);
-  const w = Math.min(availW, Math.min(428, Math.max(296, availW - 16)));
-  const h = Math.min(availH, Math.min(312, Math.max(256, availH - 16)));
+  // Use logical work height. Windows already scales CSS pixels for DPI.
+  // Limit variation to preserve pointer targets on highly scaled laptops.
+  const scale = panelScaleForHeight(safeBottom + safeTop);
+  const w = Math.min(availW, Math.round(428 * scale), Math.max(296, availW - 16));
+  const h = Math.min(availH, Math.round(312 * scale), Math.max(256, availH - 16));
 
   const spaceRight = safeRight - originRect.x;
   const spaceLeft = originRect.x + originRect.w - safeLeft;

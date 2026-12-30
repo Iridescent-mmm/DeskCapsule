@@ -26,6 +26,8 @@ export interface FolderCapsule {
 }
 
 export interface PersistedConfig {
+  activeGrid?: string;
+  gridLayouts?: { grid: string; positions: [string, number, number][] }[];
   alpha: number;
   blur: number;
   radius: number;

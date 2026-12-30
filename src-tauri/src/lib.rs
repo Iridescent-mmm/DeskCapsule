@@ -341,6 +341,7 @@ async fn save_layout_config(
         config.hide_native_icons = guard.hide_native_icons;
         config.autostart = guard.autostart;
         config.auto_suspend = guard.auto_suspend;
+        config.grid_layouts.truncate(16);
         save_config(&app, &config)?;
         *guard = config;
         Ok(())

@@ -3,6 +3,7 @@ import type { AppEntry, FolderCapsule } from '../types';
 import { IconVisual } from './IconGlyph';
 
 interface ExpandedCapsulePanelProps {
+  panelScale: number;
   openFolderId: string | null;
   activeFolder: FolderCapsule | null;
   nativeDropTargetId: string | null;
@@ -36,6 +37,7 @@ interface ExpandedCapsulePanelProps {
 }
 
 export const ExpandedCapsulePanel: React.FC<ExpandedCapsulePanelProps> = ({
+  panelScale,
   openFolderId,
   activeFolder,
   nativeDropTargetId,
@@ -105,9 +107,16 @@ export const ExpandedCapsulePanel: React.FC<ExpandedCapsulePanelProps> = ({
         >
           <div
             className={`panel-drag-ghost-icon ${draggingApp.iconDataUrl ? 'has-real-icon' : ''}`}
-            style={{ background: draggingApp.iconDataUrl ? 'transparent' : draggingApp.color }}
+            style={{
+              background: draggingApp.iconDataUrl ? 'transparent' : draggingApp.color,
+              width: Math.round(48 * panelScale),
+              height: Math.round(48 * panelScale),
+            }}
           >
-            <IconVisual app={draggingApp} size={draggingApp.iconDataUrl ? 44 : 22} />
+            <IconVisual
+              app={draggingApp}
+              size={Math.round((draggingApp.iconDataUrl ? 44 : 22) * panelScale)}
+            />
           </div>
           <span className="panel-drag-ghost-name">{draggingApp.name}</span>
         </div>
@@ -190,9 +199,10 @@ export const ExpandedCapsulePanel: React.FC<ExpandedCapsulePanelProps> = ({
                               >
                                 <div
                                   className={`app-tile-icon ${app.iconDataUrl ? 'has-real-icon' : ''}`}
-                                  style={{ background: app.iconDataUrl ? 'transparent' : app.color }}
+                                  style={{ background: app.iconDataUrl ? 'transparent' : app.color,
+                                    width: Math.round(48 * panelScale), height: Math.round(48 * panelScale) }}
                                 >
-                                  <IconVisual app={app} size={app.iconDataUrl ? 46 : 24} />
+                                  <IconVisual app={app} size={Math.round((app.iconDataUrl ? 46 : 24) * panelScale)} />
                                 </div>
                                 <span className="app-tile-name">{app.name}</span>
                               </div>

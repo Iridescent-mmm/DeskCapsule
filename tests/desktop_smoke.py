@@ -374,4 +374,46 @@ with sync_playwright() as pw:
  assert not errors2,errors2
  print("recovery modal full hit-region retained ok")
  page2.close()
+ # Single-screen devices: physical work area from Windows, logical CSS viewport in Edge.
+ for w,h,dpr in [(1280,720,1),(1366,768,1.25),(1920,1080,1.5),(2560,1600,1.75),(3840,2160,2),(1080,1920,1.25)]:
+    vp={"width":round(w/dpr),"height":round(h/dpr)-48}
+    device=browser.new_page(viewport=vp,device_scale_factor=dpr)
+    device.set_default_timeout(5000)
+    device.route("**/*",serve)
+    device.on("pageerror",lambda e:errors.append(str(e)))
+    device.add_init_script("""const gm={originX:20,originY:16,cellW:104,cellH:108,podSize:56,iconTop:8,shortcutSize:56,autoArrange:false,occupiedCells:[]};
+    window.__TAURI_INTERNALS__={transformCallback:f=>f,invoke:async(name,args)=>{
+      if(name==='get_initial_payload')return {config:{activeGrid:'18x9',folders:Array.from({length:5},(_,i)=>({id:'f'+i,title:'Box'+i,col:17-i,row:8,apps:i?[]:Array.from({length:8},(_,j)=>({id:'a'+j,name:'App'+j,path:'app'+j+'.lnk',glyph:'globe',color:'#246',slot:j,vaulted:true}))})),desktopApps:[],alpha:0.5,blur:40,stiffness:520,damping:40,engine:'spring',timeScale:1,radius:38,podGridMode:'2x2',hideNativeIcons:false,autoSuspend:true,autostart:true,closeOnLaunch:true,showGridLines:false},
+        scannedItems:[],wallpaper:{isDark:false},workArea:{left:0,top:0,width:Math.round(innerWidth*devicePixelRatio),height:Math.round(innerHeight*devicePixelRatio)},gridMetrics:gm};
+      if(name==='fetch_desktop_grid_metrics')return gm;
+      if(name==='save_layout_config')window.layout=args.config;
+      if(name==='plugin:event|listen')return 1;
+    }}""")
+    device.goto("http://dc.test/")
+    device.wait_for_function("document.querySelectorAll('.folder-pod').length===5")
+    pods=device.locator('.folder-pod')
+    def fits(box):
+        return box and box['x']>=-1 and box['y']>=-1 and box['x']+box['width']<=vp['width']+1 and box['y']+box['height']<=vp['height']+1
+    for pod in pods.all():
+        assert fits(pod.bounding_box()),(vp,pod.bounding_box())
+    pods.first.click()
+    panel=device.locator('.morph-folder-panel').first
+    panel.wait_for()
+    device.wait_for_timeout(650)
+    assert fits(panel.bounding_box()),(vp,panel.bounding_box())
+    tiles=device.locator(".app-tile-icon")
+    assert tiles.count()==8
+    for icon in tiles.all():
+        box=icon.bounding_box()
+        assert fits(box) and abs(box['width']-box['height'])<=1, (vp,box)
+    print("panel width",panel.bounding_box()["width"],"icon",tiles.first.bounding_box()["width"])
+    device.keyboard.press("Escape")
+    device.wait_for_timeout(450)
+    device.set_viewport_size({"width":640,"height":480})
+    device.wait_for_function("window.layout?.activeGrid==='5x4'")
+    device.set_viewport_size(vp)
+    device.wait_for_function("window.layout?.activeGrid!=='5x4'")
+    assert pods.count()==5 and not errors, errors
+    print("device fit",w,h,dpr)
+    device.close()
  browser.close()

@@ -36,6 +36,8 @@ pub struct FolderCapsule {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PersistedConfig {
+    pub active_grid: String,
+    pub grid_layouts: Vec<GridLayout>,
     pub alpha: f64,
     pub blur: u32,
     pub radius: u32,
@@ -54,9 +56,17 @@ pub struct PersistedConfig {
     pub desktop_apps: Vec<AppEntry>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GridLayout {
+    pub grid: String,
+    pub positions: Vec<(String, u32, u32)>,
+}
+
 impl Default for PersistedConfig {
     fn default() -> Self {
         Self {
+            active_grid: String::new(),
+            grid_layouts: Vec::new(),
             alpha: 0.46,
             blur: 48,
             radius: 38,

@@ -7,6 +7,7 @@ import {
   findNearestFreeVisibleCell,
   findOccupantAt,
   getGridBounds,
+  switchGridLayout,
   normalizeFolderSlots,
   pixelToClampedCell,
   pruneRemovedItemsFromState,
@@ -18,6 +19,61 @@ import { ZERO_VEL, getMiniSlotRect, stepSpringMorph } from '../springMath';
 import type { AppEntry, FolderCapsule, MorphRect, MorphVelocity } from '../../types';
 
 describe('1x1 Exclusive Grid Engine', () => {
+  it('fits small screens without inventing extra rows or columns', () => {
+    expect(getGridBounds(320, 240)).toEqual({ cols: 2, rows: 2 });
+  });
+
+  it('restores per-grid coordinates after restart without restoring stale contents', () => {
+    const wide = { cols: 18, rows: 9 };
+    const narrow = { cols: 10, rows: 6 };
+    const original = switchGridLayout({ folders: [
+      { id: 'a', title: 'A', col: 16, row: 8, apps: [] },
+      { id: 'b', title: 'B', col: 1, row: 1, apps: [] },
+    ] }, wide);
+    const small = switchGridLayout(original, narrow);
+    expect(small.folders[0]).toMatchObject({ col: 8, row: 5 });
+    expect(switchGridLayout(small, narrow)).toBe(small);
+    const edited = { ...small, folders: [{ ...small.folders[0], title: 'new', col: 4 }] };
+    const restored = switchGridLayout(JSON.parse(JSON.stringify(edited)), wide);
+    expect(restored.folders).toEqual([{ ...original.folders[0], title: 'new' }]);
+    expect(switchGridLayout(restored, narrow).folders).toEqual(edited.folders);
+  });
+
+  it('keeps capsules visible and distinct at common resolution and scaling combinations', () => {
+    const folders = Array.from({length: 12}, (_, i) =>
+      ({ id: String(i), title: '', col: 17 - i % 4, row: 8 - Math.floor(i / 4), apps: [] }));
+    const initial = switchGridLayout({ folders }, { cols: 18, rows: 9 });
+    for (const [width, height, scale] of [
+      [1366, 768, 1.25], [1920, 1080, 1.5], [2560, 1600, 1.75],
+      [3840, 2160, 2], [1080, 1920, 1.25], [1280, 720, 1.5],
+    ]) {
+      const bounds = getGridBounds(width / scale, height / scale - 48);
+      const result = switchGridLayout(initial, bounds);
+      const seen = new Set<string>();
+      for (const {col, row} of result.folders) {
+        expect(col >= 0 && col < bounds.cols && row >= 0 && row < bounds.rows).toBe(true);
+        seen.add([col, row].join(','));
+      }
+      expect(seen.size).toBe(folders.length);
+    }
+  });
+
+  it('keeps left-half and right-half capsules on their own sides when shrinking to narrow portrait grids', () => {
+    const wide = switchGridLayout({
+      folders: [
+        { id: 'leftMid', title: 'LM', col: 7, row: 3, apps: [] },
+        { id: 'rightMid', title: 'RM', col: 9, row: 5, apps: [] },
+        { id: 'rightEdge', title: 'RE', col: 17, row: 8, apps: [] },
+      ],
+    }, { cols: 18, rows: 9 });
+    const portrait = switchGridLayout(wide, { cols: 8, rows: 14 });
+    const byId = new Map(portrait.folders.map((f) => [f.id, f]));
+    expect(byId.get('leftMid')!.col).toBeLessThan(4);
+    expect(byId.get('rightMid')!.col).toBeGreaterThanOrEqual(4);
+    expect(byId.get('rightEdge')!.col).toBe(7);
+    expect(byId.get('leftMid')!.col).toBeLessThan(byId.get('rightMid')!.col);
+  });
+
   it('eliminates any overlapping capsules or shortcuts into unique (col, row) slots', () => {
     const folders: FolderCapsule[] = [
       { id: 'f1', title: 'Dev', col: 0, row: 0, apps: [] },
