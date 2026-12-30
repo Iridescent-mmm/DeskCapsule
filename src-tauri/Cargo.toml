@@ -1,6 +1,6 @@
 [package]
 name = "deskcapsule"
-version = "0.2.3"
+version = "0.2.4"
 description = "DeskCapsule - Windows 10/11 semi-transparent 1x1 exclusive desktop folder capsule plugin"
 authors = ["DeskCapsule"]
 edition = "2021"

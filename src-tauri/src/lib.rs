@@ -7,7 +7,7 @@ mod win32;
 use persistence::{
     app_data_root, append_diag_log, append_diag_log_to_dir, clear_session_marker,
     default_diag_log_dir, icon_cache_dir, load_config_checked, load_config_from_path,
-    record_session_start, save_config, save_config_to_path, vault_dir, wait_for_pending_saves,
+    record_session_start, save_config, save_config_to_path, vault_dir,
     ConfigLoadStatus,
 };
 use serde::Serialize;
@@ -1802,27 +1802,12 @@ pub fn run() {
                 std::thread::spawn(move || {
                     while wait_graceful_exit_event(exit_ev) {
                         append_diag_log(&exit_app, "received graceful-exit signal (installer/CLI)");
-                        // Wait up to 15s for any active file transfer to finish cleanly.
-                        // NEVER force-exit while an active file move/rename is still running!
-                        let mut acquired = false;
-                        for _ in 0..150 {
-                            if exit_rt.try_begin_exit().is_ok() {
-                                acquired = true;
-                                break;
-                            }
-                            std::thread::sleep(std::time::Duration::from_millis(100));
+                        // Follow the tray exit protocol. The UI drains its save queue
+                        // and calls finish_exit only if that final snapshot succeeded.
+                        if exit_rt.active_file_ops.load(Ordering::Acquire) == 0 {
+                            set_webview_suspend_state(&exit_app, false);
+                            let _ = exit_app.emit("prepare-exit", false);
                         }
-                        if !acquired {
-                            append_diag_log(
-                                &exit_app,
-                                "WARN: graceful-exit refused because file operations are still active after 15s",
-                            );
-                            continue;
-                        }
-                        drop(exit_rt.config.lock().unwrap_or_else(|e| e.into_inner()));
-                        wait_for_pending_saves();
-                        exit_app.exit(0);
-                        break;
                     }
                 });
             }
